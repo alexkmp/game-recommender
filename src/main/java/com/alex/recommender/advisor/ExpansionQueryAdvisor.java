@@ -37,6 +37,7 @@ public class ExpansionQueryAdvisor implements BaseAdvisor {
                         .topP(0.1)
                         .topK(2)
                         .repeatPenalty(1.0)
+                        .disableThinking()
                 )
                 .build());
     }

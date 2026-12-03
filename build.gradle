@@ -49,4 +49,5 @@ dependencyManagement {
 
 tasks.withType(Test).configureEach {
 	enabled = false
+	useJUnitPlatform()
 }

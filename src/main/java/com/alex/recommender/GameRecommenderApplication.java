@@ -45,7 +45,7 @@ public class GameRecommenderApplication {
 				RagAdvisor.builder(vectorStore).order(3).build(),
 				SimpleLoggerAdvisor.builder().order(4).build()
 				)
-				.defaultOptions(OllamaChatOptions.builder().temperature(0.3).topP(0.7).topK(20).repeatPenalty(1.1))
+				.defaultOptions(OllamaChatOptions.builder().temperature(0.3).topP(0.7).topK(20).repeatPenalty(1.1).disableThinking())
 				.defaultSystem(SYSTEM_PROMPT.render())
 				.build();
 	}

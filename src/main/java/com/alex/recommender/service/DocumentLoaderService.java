@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
-import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.io.Resource;
@@ -17,6 +16,7 @@ import org.springframework.data.util.Pair;
 import org.springframework.stereotype.Service;
 import org.springframework.util.DigestUtils;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -44,19 +44,27 @@ public class DocumentLoaderService implements CommandLineRunner {
             long start = System.currentTimeMillis();
             log.info("Start processing document: {}", pair.getFirst().getFilename());
             Resource resource = pair.getFirst();
-            List<Document> documents = new TikaDocumentReader(resource).get();
-            // TODO add overlap in TokenTextSplitter after it became available
-            TokenTextSplitter textSplitter = TokenTextSplitter.builder()
-                    .withChunkSize(200)
-                    .withKeepSeparator(true)
-                    .build();
-            List<Document> chunks = textSplitter.apply(documents);
+            String filename = resource.getFilename();
+            List<String> lines = new TikaDocumentReader(resource).get().stream()
+                    .map(Document::getText)
+                    .flatMap(text -> Arrays.stream(text.split("\\r?\\n")))
+                    .map(String::trim)
+                    .filter(line -> !line.isEmpty())
+                    .toList();
 
-            vectorStore.accept(chunks);
+            List<Document> gameDocuments = new ArrayList<>();
+            for (String line : lines) {
+                GameEntryParser.toDocument(line, filename).ifPresentOrElse(
+                        gameDocuments::add,
+                        () -> log.warn("Skipping line that does not match game entry format: {}", line)
+                );
+            }
+
+            vectorStore.accept(gameDocuments);
 
             LoadedDocument document = LoadedDocument.builder()
                     .documentType("txt")
-                    .chunkCount(chunks.size())
+                    .chunkCount(gameDocuments.size())
                     .filename(pair.getFirst().getFilename())
                     .contentHash(pair.getSecond())
                     .build();
