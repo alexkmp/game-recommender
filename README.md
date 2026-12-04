@@ -5,7 +5,7 @@
 [![Spring AI 2.0.1](https://img.shields.io/badge/Spring%20AI-2.0.1-4F97D6?logo=spring&logoColor=white)](https://docs.spring.io/spring-ai/reference/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-%23336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![pgvector](https://img.shields.io/badge/pgvector-latest-%23336791)](https://github.com/pgvector/pgvector)
-[![Ollama](https://img.shields.io/badge/Ollama-qwen2.5%3A7b-%23000000?logo=ollama&logoColor=white)](https://ollama.com/)
+[![Ollama](https://img.shields.io/badge/Ollama-qwen3.5--9b-%23000000?logo=ollama&logoColor=white)](https://ollama.com/)
 [![Docker](https://img.shields.io/badge/Docker-24.0+-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -15,8 +15,8 @@
 
 ## ⭐ Features
 
-- **🤖 Local LLM Processing**: Runs entirely offline using Ollama with `qwen2.5:7b` for chat and `mxbai-embed-large` for embeddings
-- **📊 RAG Architecture**: Combines vector search with traditional BM25 reranking for accurate retrieval
+- **🤖 Local LLM Processing**: Runs entirely offline using Ollama with `batiai/qwen3.5-9b:q4` for chat (thinking mode disabled for clean output) and `mxbai-embed-large` for embeddings
+- **📊 RAG Architecture**: Multi-query retrieval with Reciprocal Rank Fusion (RRF), structured per-game documents with metadata, and BM25 reranking for accurate retrieval
 - **💬 Real-time Streaming**: Server-Sent Events (SSE) for incremental response delivery
 - **🎮 Comprehensive Game Database**: 27+ years of game data (2000-2026) from Metacritic and ProtonDB
 - **🗃️ Vector Database**: PostgreSQL with pgvector extension for efficient similarity search
@@ -33,11 +33,13 @@
 ```
 Text Files (knowledgebase/*.txt)
     ↓
-TikaDocumentReader → TokenTextSplitter (chunk size: 200)
+TikaDocumentReader → GameEntryParser (one game per line → one chunk)
+    ↓
+Metadata Extraction (title, genres, year, rating, steamdeck)
     ↓
 Embedding Generation (mxbai-embed-large via Ollama)
     ↓
-PostgreSQL + pgvector (vector storage + metadata)
+PostgreSQL + pgvector (vector storage + metadata, deterministic UUID ids)
     ↓
 LoadedDocument Tracking
 ```
@@ -48,11 +50,11 @@ LoadedDocument Tracking
 User Request (Web UI)
     ↓
 Spring AI Pipeline:
-├─ System Prompt (Context & Rules)
-├─ ExpansionQueryAdvisor (Query Expansion)
+├─ System Prompt (Context, Rules & Output Discipline)
+├─ ExpansionQueryAdvisor (Query Expansion: 5-8 variants)
 ├─ MessageChatMemoryAdvisor (Chat History)
-├─ RagAdvisor + BM25RerankEngine (Retrieval + Reranking)
-└─ ChatClient (Streaming to qwen2.5:7b via Ollama)
+├─ RagAdvisor: multi-query vector search → RRF fusion → BM25RerankEngine
+└─ ChatClient (Streaming to qwen3.5-9b via Ollama, thinking disabled)
     ↓
 SseEmitter → Browser (Incremental Token Streaming)
 ```
@@ -66,7 +68,7 @@ SseEmitter → Browser (Incremental Token Streaming)
 | **Language** | Java 21 | Core application logic |
 | **Framework** | Spring Boot 4.1.1 | Web application framework |
 | **AI Framework** | Spring AI 2.0.1 | LLM integration & RAG pipeline |
-| **LLM** | qwen2.5:7b (Ollama) | Language model for chat responses |
+| **LLM** | qwen3.5-9b, q4 quant (Ollama) | Language model for chat responses (thinking mode disabled) |
 | **Embeddings** | mxbai-embed-large (Ollama) | Vector embeddings for semantic search |
 | **Vector DB** | PostgreSQL 15+ + pgvector | Vector storage with HNSW indexing |
 | **Frontend** | Thymeleaf + JavaScript + CSS | Web interface |
@@ -110,7 +112,7 @@ docker-compose up -d postgres
 ./ollama-pull-models.sh
 
 # Option 2: Manual pull
-ollama pull qwen2.5:7b
+ollama pull batiai/qwen3.5-9b:q4
 ollama pull mxbai-embed-large
 ```
 
@@ -158,7 +160,7 @@ spring:
     ollama:
       base-url: http://localhost:11434
       chat:
-        model: qwen2.5:7b
+        model: batiai/qwen3.5-9b:q4
       embedding:
         model: mxbai-embed-large
   datasource:
@@ -261,6 +263,7 @@ game-recommender/
 │   │   │   ├── service/                     # Business services
 │   │   │   │   ├── ChatService.java           # Chat service
 │   │   │   │   ├── DocumentLoaderService.java # Document loading
+│   │   │   │   ├── GameEntryParser.java       # Game entry parsing & metadata extraction
 │   │   │   │   └── PostgresChatMemory.java    # Chat memory implementation
 │   │   │   └── GameRecommenderApplication.java # Main application
 │   │   └── resources/
@@ -282,7 +285,9 @@ game-recommender/
 │   │       ├── application.yaml             # Spring configuration
 │   │       └── logback.xml                  # Logging configuration
 │   └── test/                               # Tests
-│       └── java/.../GameRecommenderApplicationTests.java
+│       └── java/.../
+│           ├── GameRecommenderApplicationTests.java
+│           └── service/GameEntryParserTest.java
 ├── postgres/
 │   └── init-scripts/
 │       └── init.sql                         # Database initialization
@@ -308,14 +313,15 @@ game-recommender/
   - Synonym generation
   - Constraint preservation (genre, year, platform)
   - Multi-language support (English, Russian)
-- **Model**: Uses `qwen2.5:7b` with `temperature=0.0` for deterministic output
+- **Model**: Uses the chat model with `temperature=0.0` and thinking disabled for deterministic output
 
 #### RagAdvisor
-- **Purpose**: Retrieves relevant documents from vector store
+- **Purpose**: Retrieves relevant documents from the vector store and builds the LLM context
 - **Features**:
-  - Vector similarity search with `topK=10`, `similarityThreshold=0.6`
-  - BM25 reranking for improved relevance
-  - Context window management
+  - **Multi-query retrieval**: the enriched query from `ExpansionQueryAdvisor` (5-8 numbered variants) is split into individual queries, each searched independently
+  - **Reciprocal Rank Fusion (RRF, k=60)**: results from all query variants are fused with rank-based scoring and deduplicated by document id — documents found by multiple variants rank higher
+  - Vector similarity search per query with `topK=10` (candidate pool), `similarityThreshold=0.6`
+  - BM25 reranking of the fused candidate pool for the final context selection
 - **Integration**: Uses `mxbai-embed-large` embeddings stored in PostgreSQL
 
 #### BM25RerankEngine
@@ -328,22 +334,29 @@ game-recommender/
 
 ### Services
 
+#### GameEntryParser
+- **Purpose**: Parses knowledge base lines into self-contained documents with structured metadata
+- **Features**:
+  - One game line → one document: chunks are never split mid-record, so retrieval always returns complete game entries
+  - Metadata extraction via regex: `title`, `genres`, `year`, `rating`, `steamdeck` (int), `steamdeck_level`, `source` — ready for metadata filter expressions
+  - Deterministic id (MD5 of filename + line, formatted as UUID): re-indexing is idempotent, no duplicate chunks
+
 #### DocumentLoaderService
 - **Purpose**: Loads and processes knowledge base files
 - **Trigger**: Runs on application startup (`CommandLineRunner`)
 - **Process**:
   1. Scans `knowledgebase/` directory for text files
-  2. Parses files using TikaDocumentReader
-  3. Splits text into chunks (200 tokens each)
+  2. Reads files using TikaDocumentReader
+  3. Splits text into lines and parses each via `GameEntryParser` (malformed lines are logged and skipped)
   4. Generates embeddings using `mxbai-embed-large`
-  5. Stores vectors in PostgreSQL with pgvector
-  6. Tracks loaded documents to avoid duplicates
+  5. Stores vectors and metadata in PostgreSQL with pgvector
+  6. Tracks loaded documents (filename + content hash) to avoid reprocessing
 
 #### ChatService
 - **Purpose**: Manages chat sessions and message processing
 - **Features**:
   - Chat CRUD operations
-  - Message history management
+  - Message history management (both streaming and non-streaming paths persist messages via `MessageChatMemoryAdvisor`)
   - Streaming response handling via SseEmitter
   - Integration with Spring AI ChatClient
 
@@ -369,7 +382,9 @@ game-recommender/
 
 ## 🗺️ Roadmap
 
-- [ ] **Hybrid Retrieval**: Implement vector + structural metadata filtering (genre, year, rating, Steam Deck rating)
+- [x] **Structured Metadata**: one game per chunk with genre/year/rating/steamdeck metadata (prerequisite for structural filtering)
+- [x] **Multi-query Retrieval**: query expansion + RRF fusion of per-variant search results
+- [ ] **Hybrid Retrieval**: vector search + structural metadata filters (genre, year, rating, Steam Deck rating) via pgvector filter expressions
 - [ ] **Structural Sorting**: Add dedicated tool/function for numeric sorting and filtering
 - [ ] **UI Enhancements**: Dialogue history, game cards with metadata, direct links to Metacritic/ProtonDB
 - [ ] **Performance Optimization**: Improve embedding generation and search speed
