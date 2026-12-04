@@ -9,7 +9,7 @@ done
 echo "Ollama is running. Starting model download..."
 
 # Load models
-ollama pull qwen2.5:7b
+ollama pull batiai/qwen3.5-9b:q4
 ollama pull mxbai-embed-large
 
 echo "All models have been loaded."

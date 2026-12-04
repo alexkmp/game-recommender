@@ -4,6 +4,12 @@ document.addEventListener("DOMContentLoaded", function () {
     const messagesContainer = document.getElementById("messages");
     const themeToggle = document.getElementById("theme-toggle");
 
+    /* ---------- Markdown for server-rendered history ---------- */
+    // History bubbles come from Thymeleaf as plain text (th:text); render them with marked.js
+    document.querySelectorAll("#messages .message.mentor .bubble").forEach(function (bubble) {
+        bubble.innerHTML = marked.parse(bubble.textContent);
+    });
+
     /* ---------- Theme toggle (persisted) ---------- */
     const storedTheme = localStorage.getItem("theme");
     if (storedTheme === "light" || storedTheme === "dark") {
